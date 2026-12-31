@@ -173,3 +173,157 @@ def test_panel_renders(client, tmp_path):
         script = tmp_path / 'panel.js'
         script.write_text(re.search(r'<script>(.*?)</script>', html, re.S).group(1), encoding='utf-8')
         subprocess.run(['node', '--check', str(script)], check=True, capture_output=True)
+
+
+def test_reopen_after_dropout(manager, monkeypatch):
+    camera_id = manager.store.add(dict(name='Test', kind='usb', source=0))
+    manager.select_camera(camera_id)
+    broken, live = Mock(), Mock()
+    broken.read.return_value = False, None
+    def recover():
+        manager.running = False
+        return True, np.ones((10, 10, 3), np.uint8)
+    live.read.side_effect = recover
+    manager.face_engine.consecutive_counter['Test'] = 2
+    monkeypatch.setattr(dashboard, 'open_camera', Mock(side_effect=[broken, live]))
+    manager._capture_loop()
+    broken.release.assert_called_once()
+    assert manager.frame_id == 1 and manager.fresh_frame() is not None
+    assert not manager.face_engine.consecutive_counter
+
+
+def test_secondary(client, manager, monkeypatch):
+    first, second = [manager.store.add(dict(name=str(i), kind='usb', source=i)) for i in range(2)]
+    manager.select_camera(first)
+    assert client.get('/api/preview/'+first).status_code == 409
+    cap = Mock()
+    cap.read.side_effect = lambda: (time.sleep(.01) or True, np.zeros((10,10,3), np.uint8))
+    monkeypatch.setattr(dashboard, 'open_camera', lambda c: cap)
+    preview = dashboard.Preview()
+    monkeypatch.setattr(dashboard, 'preview', preview)
+    try:
+        for _ in range(50):
+            r = client.get('/api/preview/'+second)
+            if r.status_code == 200:
+                break
+            time.sleep(.02)
+        assert r.data.startswith(bytes([255,216]))
+        assert manager.store.selected()['id'] == first
+    finally:
+        preview.stop()
+        for _ in range(50):
+            if cap.release.called:
+                break
+            time.sleep(.02)
+    cap.release.assert_called_once()
+
+
+def test_backup_restore(tmp_path):
+    import bakim
+    db = tmp_path / 'known_faces.json'
+    db.write_text('{}')
+    audio = tmp_path / 'greetings_audio'
+    audio.mkdir()
+    (audio / 'demo.mp3').write_bytes(b'demo')
+    with bakim.exclusive(tmp_path):
+        with pytest.raises(SystemExit):
+            bakim.exclusive(tmp_path)
+        saved = bakim.backup(tmp_path)
+        db.write_text('broken')
+        (audio / 'demo.mp3').unlink()
+        bakim.restore(saved, tmp_path)
+        assert db.read_text() == '{}'
+        assert (audio / 'demo.mp3').read_bytes() == b'demo'
+        (saved / 'known_faces.json').write_text('changed')
+        with pytest.raises(ValueError):
+            bakim.restore(saved, tmp_path)
+        assert db.read_text() == '{}'
+
+
+def test_greeting_requires_real_matches(monkeypatch, tmp_path):
+    monkeypatch.setattr(face_engine, 'DB_PATH', tmp_path / 'missing.json')
+    e = face_engine.FaceGreetingEngine()
+    e.known_faces = {'Test':dict(name='Test', title='Bey', features=[np.ones((1,128))],
+                                  greeting='Merhaba', audio_file='demo.mp3')}
+    e.detector = Mock()
+    e.detector.detect.return_value = None, np.array([[10,10,80,80]+[0]*11])
+    e.recognizer = Mock()
+    e.play_audio_local = Mock()
+    frame = np.zeros((320,640,3), np.uint8)
+    for t, score, count in [(1,.9,0),(2,.2,0),(3,.9,0),(4,.9,0),(5,.9,1),
+                            (6,.9,1),(1205,.9,1),(2405,.9,1),(2406,.9,1),(2407,.9,2)]:
+        monkeypatch.setattr(face_engine.time, 'time', lambda: t)
+        e.recognizer.match.return_value = score
+        result = e.process_frame(frame)
+        assert result[0]['is_known'] == (score > .6)
+        assert e.play_audio_local.call_count == count
+
+
+def test_startup_shortcut_in_isolated_directory(tmp_path):
+    import bakim
+    bakim.startup(True, tmp_path)
+    assert (tmp_path / 'SayToHiToCam.lnk').is_file()
+    bakim.startup(False, tmp_path)
+    assert not (tmp_path / 'SayToHiToCam.lnk').exists()
+
+
+
+def test_media_roundtrip(manager, client, tmp_path, monkeypatch):
+    import cv2
+    monkeypatch.setattr(dashboard, 'SNAPSHOT_DIR', str(tmp_path))
+    monkeypatch.setattr(dashboard, 'RECORDING_DIR', str(tmp_path))
+    assert client.post('/api/snapshot').status_code == 503
+    manager.set_mode('normal')
+    def publish(value):
+        with manager.lock:
+            manager.latest_raw_frame = np.full((180,320,3), value, np.uint8)
+            manager.frame_time = time.monotonic()
+            manager.frame_id += 1
+    publish(35)
+    manager.process_thread.start()
+    try:
+        for _ in range(60):
+            if manager.frame_size:
+                break
+            time.sleep(.02)
+        photo = client.post('/api/snapshot').get_json()
+        assert cv2.imread(str(tmp_path / photo['file'])).shape == (180,320,3)
+        result = client.post('/api/record').get_json()
+        assert result['status'] == 'started'
+        for i in range(10):
+            publish(10*i)
+            time.sleep(.06)
+        client.post('/api/record')
+        reader = cv2.VideoCapture(str(tmp_path / result['file']))
+        try:
+            assert reader.read()[0]
+            assert reader.get(cv2.CAP_PROP_FRAME_COUNT) >= 2
+        finally:
+            reader.release()
+    finally:
+        manager.running = False
+        manager.process_thread.join(3)
+
+
+def test_unknown_evaluation_ignores_unusable_frames(tmp_path):
+    import cv2
+    from yanlis_eslesme import evaluate
+    for n in range(4):
+        cv2.imwrite(str(tmp_path / f'{n}.jpg'), np.zeros((32,32,3), np.uint8))
+    e = Mock()
+    e.process_frame.side_effect = [[],[{},{}],[dict(is_known=True)],[dict(is_known=False)]]
+    assert evaluate(e, tmp_path) == (2,1,2)
+
+
+
+def test_greeting_freshness_and_local_audio(client, manager):
+    event = dict(time=time.time_ns(), greeting='Merhaba')
+    manager.face_engine.latest_greet_event = event
+    url = 'http://192.168.1.10'
+    def status(ip):
+        return client.get('/api/status', base_url=url, environ_overrides={'REMOTE_ADDR': ip}).get_json()
+    assert not status('192.168.1.10')['browser_audio']
+    assert status('192.168.1.11')['browser_audio']
+    assert status('192.168.1.11')['greet_event'] == event
+    event['time'] -= 6_000_000_000
+    assert status('192.168.1.11')['greet_event'] is None

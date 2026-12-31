@@ -1,6 +1,10 @@
 # SayToHiToCam — Kurulum ve kullanım kılavuzu
 
-SayToHiToCam, bilgisayara bağlı USB/dahili kamerayı veya bir ağ kamerasını kullanarak canlı görüntü, yüz tanıma ve Türkçe sesli karşılama sunar. Aynı anda bir kamera aktiftir. Panel şifresizdir ve yerel ağdaki cihazlardan kullanılabilir.
+SayToHiToCam, bilgisayara bağlı USB/dahili kamerayı veya bir ağ kamerasını kullanarak canlı görüntü, yüz tanıma ve Türkçe sesli karşılama sunar. Ana kameraya ek olarak ikinci kamera izlenebilir. Panel şifresizdir ve yerel ağdaki cihazlardan kullanılabilir.
+
+**[TT Lisans 1.0](LICENSE)** kişisel, ticari olmayan kullanıma ücretsiz izin verir. İşletme içi kullanım dahil ticari kullanım için önceden yazılı, ücretli lisans gerekir.
+
+> **Başlamadan önce** — Panel şifresizdir. Ağdaki erişimi olan cihazlar görüntüyü izleyebilir ve kayıtları yönetebilir. Yalnızca güvenilir ağlarda çalıştırın. Kişi kaydı öncesinde izin alın. Yüz karşılaştırması yerelde yapılır. Yeni bir ses üretilirken ad ve hitap dahil karşılama metni edge-tts ile Microsoft’un çevrimiçi ses hizmetine gönderilir.
 
 ## 1. Gereksinimler
 
@@ -12,7 +16,7 @@ SayToHiToCam, bilgisayara bağlı USB/dahili kamerayı veya bir ağ kamerasını
 
 ## 2. GitHub'dan indirme
 
-Depoda **Code → Download ZIP** seçin ve ZIP'i yazma izniniz olan bir klasöre çıkarın. Uygulamayı ZIP'in içinden çalıştırmayın. Özel depoya erişmek için yetkili GitHub hesabıyla giriş yapılmalıdır.
+Depoda **Code → Download ZIP** seçin ve ZIP'i yazma izniniz olan bir klasöre çıkarın. Uygulamayı ZIP'in içinden çalıştırmayın.
 
 Git kullanıyorsanız:
 
@@ -61,7 +65,7 @@ Temiz kurulumda kamera seçili değildir. Sağdaki **Kamera seçimi → Kamera e
 
 Kameraya ayırt edilebilir bir ad verin, **Kaydet** düğmesine basın. Ardından listeden seçip **Seçilen kameraya bağlan** düğmesini kullanın. Görüntü gelince durum **CANLI YAYIN** olur.
 
-USB ve dahili kameralar aynı numaralandırmayı kullanır; tür seçimi tek başına cihazı keşfetmez. Otomatik cihaz keşfi yoktur. Kamera başka uygulamada açıksa o uygulamayı kapatın. Windows kamera gizlilik ayarlarında masaüstü uygulamalarına izin verin.
+USB ve dahili kameralar aynı numaralandırmayı kullanır; tür seçimi tek başına cihazı keşfetmez. **Yerel kameraları bul** ile Windows listesinden seçebilirsiniz. Kamera başka uygulamada açıksa o uygulamayı kapatın. Windows kamera gizlilik ayarlarında masaüstü uygulamalarına izin verin.
 
 IP kamera için örnek biçim: `rtsp://kullanici:parola@KAMERA-IP:554/akis-yolu`. Gerçek yol üreticiye göre değişir. Kamera yönetim sayfasının adresi görüntü akışı olmayabilir. IP kamera yoksa bu türü eklemeyin.
 
@@ -88,7 +92,7 @@ Telefonun `localhost` adresi telefona aittir; sunucuya bağlanmak için sunucunu
 
 Yeni ses oluşturulamazsa kayıt başarılı sayılmaz; internet bağlantısını kontrol edip yeniden deneyin. Yüz benzerlik skorları kesin kimlik doğruluğu yüzdesi değildir. İyi ışık ve farklı açılardan temiz örnekler önemlidir.
 
-Kişi tanınınca ziyaret oturumu boyunca bir kez karşılanır; kesintisiz yaklaşık 20 dakika görülmezse sonraki gelişte yeniden karşılanabilir. Uygulama yeniden başlatıldığında bellekteki ziyaret oturumları sıfırlanır. Yerel hoparlör ve tarayıcı sesi aynı anda duyulabilir; tarayıcı otomatik ses çalmayı engelleyebilir.
+Kişi tanınınca ziyaret oturumu boyunca bir kez karşılanır; kesintisiz yaklaşık 20 dakika görülmezse sonraki gelişte yeniden karşılanabilir. Uygulama yeniden başlatıldığında bellekteki ziyaret oturumları sıfırlanır. Sunucu bilgisayarda localhost veya kendi ağ adresiyle açılan panelde otomatik sesi Windows oynatıcısı verir. Başka cihazlarda tarayıcı da selamlamayı çalabilir. Tarayıcı izinleri otomatik oynatmayı engelleyebilir.
 
 ## 8. İzleme, fotoğraf ve video
 
@@ -100,6 +104,13 @@ Kişi tanınınca ziyaret oturumu boyunca bir kez karşılanır; kesintisiz yakl
 Kamera bağlantısı yoksa önce bağlantıyı düzeltin. Kayıtları uygulama kapanmadan önce durdurun. Kullanılan disk alanını takip edin.
 
 ## 9. Yedekleme ve gizlilik
+
+**bakim.bat** menüsünde panel kapalıyken 1 ile kişi veritabanını, yüz klasörünü ve selamlama seslerini yerel olarak yedekleyin. 2 ile tarihli yedeği seçip ONAY yazın. Dosya özetleri kontrol edilir ve değişimden önce mevcut veriler ayrıca saklanır. Yalnız kendi güvenilir yedeklerinizi kullanın. backups klasörü şifrelenmez. Kamera ayarları, video ve anlık görüntüleri ayrıca saklayın.
+
+3 ile Windows kullanıcı oturumu açıldığında paneli ve kamerayı başlatan kısayolu ekleyin. 4 ile kaldırın. Varsayılan kapalıdır.
+
+İkinci görüntü için listeden başka bir kayıt seçip **İkinci görüntüyü aç / kapat** düğmesine basın. Bu düğme ana kamerayı değiştirmez. Tanıma, kayıt ve hareket algılama ana kamerada kalır. Ek akış tüm izleyiciler arasında paylaşılır ve son istekten yaklaşık 8 saniye sonra kapanır.
+
 
 Uygulamayı kapatıp aşağıdakileri birlikte yedekleyin:
 
@@ -141,3 +152,13 @@ Bu veriler `.gitignore` ile Git dışında tutulur. Yedekler, günlükler, proje
 Testler yerel ağ erişim politikası, CSRF, kamera ekleme/seçme, kare tazeliği, koordinatlar, atomik yazım, hata davranışları ve model yüklemeyi kapsar. Test verileri yapaydır. JavaScript sözdizimi kontrolü için Node.js varsa kullanılır.
 
 Geliştirme bilgisayarında dahili kameranın cihaz 0 üzerinden kare verdiği doğrulandı. Bu, başka bilgisayarlarda aynı cihaz numarasının geçerli olduğu veya gerçek kişi tanıma/ses kabulünün tamamlandığı anlamına gelmez. Başka fiziksel cihazdan yerel ağ erişimi ve hoparlör kabulü ayrıca denenmelidir.
+
+## 12. Yerel yanlış eşleşme testi
+
+Panelden bağımsız olarak proje klasöründe PowerShell ile çalıştırın.
+
+```powershell
+.\.venv\Scripts\python.exe yanlis_eslesme.py "D:\Test\KayitsizKisiler"
+```
+
+Klasöre yalnızca kayıtlı olmayan kişilerin izinli ve tek yüzlü görüntülerini koyun. Araç hiçbir görüntüyü kaydetmez veya yüklemez. Bir fotoğraftaki eşleşmeyi ölçer, üç karelik selamlama kararını ölçmez. Sıfır veya birden fazla yüz içeren görüntüler ayrı sayılır.

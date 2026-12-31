@@ -48,6 +48,8 @@ class FaceGreetingEngine:
     def __init__(self):
         self.lock = threading.Lock()
         self.audio_lock = threading.Lock()
+        self.playback_lock = threading.Lock()
+        self.audio_state = 'Hazır'
         
         # Load YuNet & SFace models
         yunet_path = os.path.join(BASE_DIR, "face_detection_yunet.onnx")
@@ -66,8 +68,7 @@ class FaceGreetingEngine:
         self.consecutive_counter = {}     # {name: count}
         
         # %70 ÜSTÜ TANIMA KİLİDİ (Identity Lock)
-        # Bir kişi %70 üstü tanındığında, kadrajdan çıkana kadar
-        # tekrar 'Belirsiz Yüz' veya 'Misafir' yapılmaz!
+        # İzleme geçmişi tek başına kimlik kanıtı değildir.
         self.LOCK_THRESHOLD = 0.70
         self.TRACK_MAX_ABSENCE = 6.0      # Kadrajdan çıkmış sayılması için süre (saniye)
         self.next_track_id = 1
@@ -135,21 +136,38 @@ class FaceGreetingEngine:
 
     def play_audio_local(self, audio_path):
         def _play():
-            pythoncom.CoInitialize()
-            try:
-                wmp = win32com.client.Dispatch("WMPlayer.OCX")
-                wmp.settings.volume = 100
-                wmp.URL = os.path.abspath(audio_path)
-                wmp.controls.play()
-                deadline = time.monotonic() + 30
-                time.sleep(.5)
-                while time.monotonic() < deadline and wmp.playState in (3, 6, 9):
-                    time.sleep(.1)
-            except Exception as e:
-                print("[FaceEngine] Ses çalınamadı.")
-            finally:
-                pythoncom.CoUninitialize()
-        threading.Thread(target=_play, daemon=True).start()
+            with self.playback_lock:
+                pythoncom.CoInitialize()
+                self.audio_state = 'Ses hazırlanıyor'
+                wmp = None
+                try:
+                    wmp = win32com.client.Dispatch("WMPlayer.OCX")
+                    wmp.settings.volume = 100
+                    wmp.URL = os.path.abspath(audio_path)
+                    wmp.controls.play()
+                    deadline = time.monotonic() + 30
+                    started = False
+                    while time.monotonic() < deadline:
+                        pythoncom.PumpWaitingMessages()
+                        state = wmp.playState
+                        if state == 3 and wmp.controls.currentPosition > 0:
+                            self.audio_state = 'Çalıyor'
+                            started = True
+                        if started and state in (1, 8):
+                            self.audio_state = 'Oynatma tamamlandı'
+                            return
+                        if wmp.error.errorCount:
+                            break
+                        time.sleep(.05)
+                    self.audio_state = 'Ses oynatılamadı'
+                except Exception:
+                    self.audio_state = 'Ses oynatılamadı'
+                finally:
+                    wmp = None
+                    pythoncom.CoUninitialize()
+        worker = threading.Thread(target=_play, daemon=True)
+        worker.start()
+        return worker
 
     def prepare_audio(self, name, gender):
         if not valid_name(name) or gender not in ('erkek', 'kadin'):
@@ -426,6 +444,7 @@ class FaceGreetingEngine:
                     time_absent = now - last_seen
                     if time_absent >= self.ABSENCE_RESET_TIME:
                         self.active_session[name] = False
+                        self.consecutive_counter[name] = 0
                         print(f"[FaceEngine] {name} 20 dakika boyunca kamerada görülmedi. Ziyaret oturumu sıfırlandı.")
 
             # 2. KADRAJDAN ÇIKAN YÜZ TRACK'LERİNİ TEMİZLE (KADRAJDAN ÇIKTI KONTROLÜ):
@@ -522,38 +541,23 @@ class FaceGreetingEngine:
                                 raw_matched_name = top_name
 
                     # ========================================================
-                    # %70 ÜSTÜ TANIMA KİLİDİ KURALI:
-                    # Bir kişi %70 veya üzeri tanındığında, KADRAJDAN ÇIKANA KADAR
-                    # o kişiyi tekrar 'Belirsiz Yüz' veya 'Misafir' yapma!
-                    # ========================================================
+                    # Her karede güncel eşleşme gerekir.
                     if raw_matched_name and raw_score >= self.LOCK_THRESHOLD:
                         trk["locked_name"] = raw_matched_name
                         trk["locked_score"] = max(trk.get("locked_score", 0.0), raw_score)
 
-                    matched_name = None
-                    best_score = 0.0
-                    is_confident = False
-
-                    # Kilitli yüz kontrolü:
-                    if trk.get("locked_name") and trk["locked_name"] in self.known_faces:
-                        locked_person = trk["locked_name"]
-                        matched_name = locked_person
-                        is_confident = True
-                        if raw_matched_name == locked_person and raw_score > trk["locked_score"]:
-                            trk["locked_score"] = raw_score
-                        best_score = max(raw_score, trk["locked_score"])
-                    elif raw_matched_name:
-                        matched_name = raw_matched_name
-                        best_score = raw_score
-                        is_confident = True
-                        
+                    matched_name = raw_matched_name
+                    best_score = raw_score
+                    is_confident = matched_name is not None
                     greeted = False
                     
                     if is_confident and matched_name:
+                        first_in_frame = matched_name not in current_frame_people
                         current_frame_people.add(matched_name)
                         info = self.known_faces[matched_name]
                         
-                        self.consecutive_counter[matched_name] = self.consecutive_counter.get(matched_name, 0) + 1
+                        if first_in_frame:
+                            self.consecutive_counter[matched_name] = self.consecutive_counter.get(matched_name, 0) + 1
                         is_in_session = self.active_session.get(matched_name, False)
                         
                         pct = int(best_score * 100)

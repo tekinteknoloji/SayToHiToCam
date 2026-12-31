@@ -28,3 +28,4 @@ typing_extensions==4.16.0
 waitress==3.0.2
 Werkzeug==3.1.9
 yarl==1.25.1
+cv2-enumerate-cameras==1.4.0

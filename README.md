@@ -1,30 +1,35 @@
 # SayToHiToCam
 
-Windows için canlı kamera, yüz tanıma ve Türkçe sesli karşılama uygulaması. Dahili, USB ve IP kameralar arasından seçim yapılabilir. Panel yerel ağda şifresiz çalışır; aynı anda bir kamera aktiftir.
+SayToHiToCam, Windows bilgisayarınızı Türkçe sesli karşılama yapan bir kamera paneline dönüştürür. Tarayıcıda canlı görüntüyü açın, izin veren bir kişiyi birkaç açıdan kaydedin ve tanındığında adıyla karşılayın.
 
-## Hızlı başlangıç
+**[Kurulum ve kullanım kılavuzu](KURULUM-VE-KULLANIM.md)** · [ZIP indir](https://github.com/tekinteknoloji/SayToHiToCam/archive/refs/heads/main.zip) · [TT Lisans 1.0](LICENSE)
 
-1. Depoyu indirin ve ZIP içeriğini bir klasöre çıkarın.
-2. 64 bit Python kurun; bu sürüm Python 3.15.2 ile test edilmiştir.
-3. `kurulum.bat` çalıştırın. Paketler ve resmi OpenCV modelleri indirilir.
-4. `baslat.bat` çalıştırın. Tarayıcıda http://localhost:5050 otomatik açılır.
-5. **Kamera ekle → Dahili kamera → Cihaz numarası 0 → Kaydet → Seçilen kameraya bağlan** akışını kullanın. Cihaz numarası bilgisayara göre değişebilir.
+## Nasıl çalışır?
 
-**[Kurulum ve kullanım kılavuzu](KURULUM-VE-KULLANIM.md)**: kamera türleri, kişi kaydı, ses, video, yedekleme ve sorun giderme.
+1. Dahili, USB veya IP kameradan gelen görüntü bilgisayarda işlenir. OpenCV YuNet yüzleri bulur, SFace her yüz için sayısal bir temsil üretir.
+2. Uygulama bu temsili yerel kayıtlarla karşılaştırır. Bir kişi üç ardışık karede tanınırsa kayıtlı karşılama sesi çalar.
+3. Aynı kişi görüntüde kaldığı sürece tekrar selamlanmaz. Kesintisiz 20 dakika görülmezse sonraki gelişinde yeniden karşılanabilir. Uygulama kapanınca ziyaret oturumları sıfırlanır.
 
-## Yerel ağ erişimi
+Ana kamerada normal görüntü, hareket algılama ve yüz tanıma modları bulunur. Fotoğraf çekebilir, video kaydedebilir ve ikinci bir kamerayı aynı anda izleyebilirsiniz. İkinci görüntü yalnızca izleme amaçlıdır.
 
-`ag_izni.bat` dosyasını bir kez yönetici olarak çalıştırın. Aynı ağdaki cihazda `http://SUNUCU-IP:5050` açın. Sunucu IP'sini `ipconfig` ile öğrenin. Panelde şifre yoktur; erişebilen yerel ağ kullanıcıları görüntüyü görebilir ve yönetim işlemleri yapabilir. İnternete port yönlendirmesi için tasarlanmamıştır.
+## İlk çalıştırma
 
-## Yayın içeriği
+- Windows, 64 bit Python, kamera ve hoparlör gerekir. Geliştirme ortamında Python 3.15.2 kullanıldı.
+- ZIP dosyasını yazılabilir bir klasöre çıkarın. **kurulum.bat** dosyasını çalıştırın. Python paketleri ile doğrulama özeti kontrol edilen iki OpenCV modeli internetten indirilir.
+- **baslat.bat** dosyasını açın. Tarayıcıda [yerel panel](http://localhost:5050) açılır. Komut penceresini açık tutun.
+- **Kamera ekle → Yerel kameraları bul** yolunu izleyin. Kamerayı seçin, kaydedin ve **Seçilen kameraya bağlan** düğmesine basın.
+- **Yüz Tanıma & Selamlama** modunda yüzü seçip adı ve hitabı girin. **Tek Açı Çek** ile kaydedin. **Dinle** ile sesi kontrol edin.
 
-Bu depo kişi veritabanı, yüz görselleri/vektörleri, karşılama sesleri, kamera parolaları, fotoğraf/video kayıtları, yedekler veya proje hafızası içermez. Temiz kurulum boş başlar. Genel amaçlı ONNX modelleri resmi kaynaktan doğrulanarak indirilir; [kaynak bilgileri](THIRD_PARTY.md).
+## Veriler ve erişim
 
-## Geliştirme
+**Panel şifresizdir.** Yerel ağdan panele ulaşabilen kişiler görüntüyü izleyebilir, kayıt başlatabilir ve kişileri yönetebilir. Yalnızca güvenilir ağda kullanın. İnternete port açmayın.
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest tests -q
-.\.venv\Scripts\python.exe -m pip check
-```
+Yüz karşılaştırması yerelde yapılır. Yeni ses oluşturulurken ad ve hitap içeren selamlama metni edge-tts üzerinden Microsoft’un çevrimiçi ses hizmetine gönderilir. Mevcut sesler diskten çalınır. Kişilerin iznini alın. Tanıma hatalı sonuç verebilir. Uygulamayı kimlik doğrulama veya kapı kilidi kontrolü için kullanmayın.
 
-Uygulama giriş noktası `dashboard.py`, yüz motoru `face_engine.py`, yapılandırma ve atomik yazım yardımcıları `app_support.py` dosyalarıdır. Testler gerçek kişi verisi kullanmaz. Donanım, gerçek kişi tanıma ve hoparlör kabulü ayrıca yapılmalıdır.
+**bakim.bat** ile kişi verilerini yedekleyebilir, geri yükleyebilir veya Windows oturumu açıldığında otomatik başlatmayı seçebilirsiniz. İlk kurulumda kişi verisi bulunmaz.
+
+## Lisans
+
+[TT Lisans (Tekin Teknoloji Lisansı) 1.0](LICENSE) kapsamında kişisel, ticari olmayan kullanım ücretsizdir. İşletme içi veya ticari kullanım için önceden yazılı, ücretli lisans gerekir. [Ticari lisans başvurusu](https://github.com/tekinteknoloji/SayToHiToCam/issues/new) açarken kişisel veri, kamera adresi veya parola paylaşmayın.
+
+[Üçüncü taraf bileşenleri](THIRD_PARTY.md) kendi lisanslarına tabidir.

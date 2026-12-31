@@ -46,6 +46,68 @@ RECORDING_DIR = os.path.join(BASE_DIR, "recordings")
 os.makedirs(SNAPSHOT_DIR, exist_ok=True)
 os.makedirs(RECORDING_DIR, exist_ok=True)
 
+def open_camera(selected):
+    if selected['kind'] == 'ip':
+        return cv2.VideoCapture(selected['source'], cv2.CAP_FFMPEG,
+            [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 3000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000])
+    return cv2.VideoCapture(selected['source'], cv2.CAP_DSHOW if os.name == 'nt' else cv2.CAP_ANY)
+
+
+class Preview:
+    """One shared secondary stream, released when nobody is watching."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.source = self.jpeg = None
+        self.deadline = self.updated = 0
+
+    def read(self, camera):
+        with self.lock:
+            now = time.monotonic()
+            if self.source is None:
+                self.source = camera['source']
+                self.deadline = now + 8
+                threading.Thread(target=self.run, args=(camera,), daemon=True).start()
+            if self.deadline == 0 or self.source != camera['source']:
+                return None, 409
+            self.deadline = now + 8
+            return (self.jpeg, 200) if self.jpeg and now-self.updated < 2 else (None, 202)
+
+    def stop(self):
+        with self.lock:
+            self.deadline = 0
+            self.jpeg = None
+
+    def run(self, camera):
+        cap = None
+        try:
+            while time.monotonic() < self.deadline:
+                if cap is None:
+                    cap = open_camera(camera)
+                ok, frame = cap.read()
+                if not ok or frame is None:
+                    with self.lock:
+                        self.jpeg = None
+                    cap.release()
+                    cap = None
+                    time.sleep(.6)
+                    continue
+                if time.monotonic() - self.updated < .2:
+                    continue
+                ok, data = cv2.imencode('.jpg', frame)
+                if ok:
+                    with self.lock:
+                        self.jpeg = data.tobytes()
+                        self.updated = time.monotonic()
+        finally:
+            if cap is not None:
+                cap.release()
+            with self.lock:
+                self.source = self.jpeg = None
+
+
+preview = Preview()
+
+
 class CameraManager:
     def __init__(self, start_threads=True, engine=None, store=None):
         self.store = store or CameraStore()
@@ -122,6 +184,7 @@ class CameraManager:
         with self.source_lock:
             with self.lock:
                 self.store.select(camera_id)
+                preview.stop()
                 self.generation += 1
                 self.camera_ip = self.store.selected()['name']
                 if self.is_recording:
@@ -134,6 +197,18 @@ class CameraManager:
                 self.face_engine.active_tracks.clear()
                 self.face_engine.consecutive_counter.clear()
                 self.face_engine.latest_greet_event = None
+
+    def reset_connection(self):
+        with self.source_lock:
+            self.clear_frame()
+            with self.face_engine.lock:
+                self.face_engine.active_tracks.clear()
+                self.face_engine.consecutive_counter.clear()
+                self.face_engine.latest_greet_event = None
+            with self.lock:
+                self.generation += 1
+                self.fps_counter = 0
+                self.fps_time = time.monotonic()
 
     def _capture_loop(self):
         generation = -1
@@ -151,14 +226,10 @@ class CameraManager:
                     time.sleep(.2)
                     continue
                 if self.cap is None:
-                    if selected['kind'] == 'ip':
-                        self.cap = cv2.VideoCapture(selected['source'], cv2.CAP_FFMPEG,
-                            [cv2.CAP_PROP_OPEN_TIMEOUT_MSEC, 3000, cv2.CAP_PROP_READ_TIMEOUT_MSEC, 3000])
-                    else:
-                        self.cap = cv2.VideoCapture(selected['source'], cv2.CAP_DSHOW if os.name == 'nt' else cv2.CAP_ANY)
+                    self.cap = open_camera(selected)
                 ret, frame = self.cap.read()
                 if not ret or frame is None:
-                    self.clear_frame()
+                    self.reset_connection()
                     self.cap.release()
                     self.cap = None
                     time.sleep(.5)
@@ -176,7 +247,7 @@ class CameraManager:
                         self.fps_counter = 0
                         self.fps_time = time.monotonic()
             except Exception:
-                self.clear_frame()
+                self.reset_connection()
                 if self.cap is not None:
                     self.cap.release()
                 self.cap = None
@@ -750,6 +821,21 @@ HTML_PAGE = """
             display: none;
             z-index: 1000;
         }
+        .main-layout > *, .sidebar > *, .btn-group { min-width: 0; }
+        .btn-group, .card-title { flex-wrap: wrap; }
+        .card, .camera-badge { overflow-wrap: anywhere; }
+        .video-wrapper { flex: none; }
+        @media (max-width: 980px) {
+            body { padding: 12px; }
+            .main-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+            .header { flex-wrap: wrap; gap: 10px; }
+            .title h1 { font-size: 18px; }
+            .controls-bar, .card { padding: 12px; }
+            .btn-group { width: 100%; }
+            .btn-group .btn { flex: 1 1 auto; justify-content: center; }
+            .card .btn { max-width: 100%; white-space: normal; }
+            #camera-select { width: 100%; }
+        }
     </style>
 </head>
 <body>
@@ -792,7 +878,12 @@ HTML_PAGE = """
                 <div class="card-title">📷 Kamera seçimi</div>
                 <select id="camera-select" class="form-control" aria-label="Kayıtlı kameralar"></select>
                 <button class="btn" onclick="activateCamera()">Seçilen kameraya bağlan</button>
+                <button class="btn" onclick="togglePreview()">İkinci görüntüyü aç / kapat</button>
+                <p id="preview-note" role="status"></p>
+                <img hidden id="preview" alt="İkinci kamera" style="width:100%">
                 <details style="margin-top:12px"><summary>Kamera ekle</summary>
+                    <button class="btn" onclick="discoverCameras()">Yerel kameraları bul</button>
+                    <select hidden id="devices" aria-label="Bulunan kameralar" class="form-control" onchange="useDevice()"></select>
                     <label>Kamera adı<input id="camera-name" class="form-control" maxlength="80" placeholder="Örn. Giriş kamerası"></label>
                     <label>Bağlantı türü<select id="camera-kind" class="form-control" onchange="cameraKindChanged()">
                         <option value="ip">IP / Ağ kamerası</option><option value="usb">USB kamera</option><option value="integrated">Dahili kamera</option>
@@ -802,6 +893,7 @@ HTML_PAGE = """
                     <p id="source-help" style="font-size:12px">Kameranızın tam RTSP veya HTTP görüntü akış adresini girin.</p>
                     <button class="btn" onclick="addCamera()">Kaydet</button>
                 </details>
+                <p id="audio-state" role="status"></p>
                 <p id="camera-state" role="status" style="font-size:12px">Bağlantı durumu bekleniyor.</p>
             </div>
             <!-- Akıllı Kural Bilgilendirmesi -->
@@ -888,6 +980,66 @@ HTML_PAGE = """
         };
         const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
         const arg = value => esc(JSON.stringify(value));
+        async function discoverCameras() {
+            const list = document.getElementById('devices');
+            const res = await fetch('/api/devices');
+            const items = res.ok ? await res.json() : [];
+            list.replaceChildren(...items.map(c => new Option(c.name, c.index)));
+            list.hidden = !items.length;
+            if (items.length) useDevice();
+            else showToast('Kamera bulunamadı. Cihaz numarasını elle girebilirsiniz.');
+        }
+        function useDevice() {
+            const list = document.getElementById('devices');
+            const name = list.selectedOptions[0].text;
+            document.getElementById('camera-name').value = name;
+            document.getElementById('camera-kind').value = /integrated|dahili|built-in/i.test(name) ? 'integrated' : 'usb';
+            cameraKindChanged();
+            document.getElementById('camera-source').value = list.value;
+        }
+        let previewSession = null;
+        function stopPreview() {
+            previewSession?.abort();
+            previewSession = null;
+            const img = document.getElementById('preview');
+            img.hidden = true;
+            if (img.src) URL.revokeObjectURL(img.src);
+            img.removeAttribute('src');
+            document.getElementById('preview-note').textContent = '';
+        }
+        async function togglePreview() {
+            if (previewSession) return stopPreview();
+            const id = document.getElementById('camera-select').value;
+            if (!id) return showToast('Önce kamera ekleyin.');
+            const controller = new AbortController();
+            previewSession = controller;
+            const {signal} = controller;
+            const img = document.getElementById('preview');
+            const note = document.getElementById('preview-note');
+            while (!signal.aborted) {
+                try {
+                    const r = await fetch('/api/preview/' + encodeURIComponent(id), {signal});
+                    if (signal.aborted) return;
+                    if (r.status === 409 || r.status === 404) {
+                        stopPreview();
+                        return showToast('Farklı bir kamera seçin. Önceki bağlantının kapanması 8 saniye sürebilir.');
+                    }
+                    if (r.status === 200) {
+                        const blob = await r.blob();
+                        if (signal.aborted) return;
+                        if (img.src) URL.revokeObjectURL(img.src);
+                        img.src = URL.createObjectURL(blob);
+                        img.hidden = false;
+                        note.textContent = 'İkinci kamera · yalnız izleme';
+                    } else { img.hidden = true; note.textContent = 'İkinci kamera bağlanıyor…'; }
+                } catch {
+                    if (signal.aborted) return;
+                    img.hidden = true;
+                    note.textContent = 'Bağlantı tekrar deneniyor…';
+                }
+                await new Promise(resolve => setTimeout(resolve, 350));
+            }
+        }
         async function loadCameras() {
             const data = await (await fetch('/api/cameras')).json();
             const select = document.getElementById('camera-select');
@@ -916,7 +1068,7 @@ HTML_PAGE = """
             const res = await fetch('/api/cameras/select', {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:document.getElementById('camera-select').value})});
             const data = await res.json();
             if (!res.ok) return showToast(data.message || 'Kamera seçilemedi.');
-            clearSelectedFace(); document.getElementById('stream-img').src = '/stream?t=' + Date.now();
+            stopPreview(); clearSelectedFace(); document.getElementById('stream-img').src = '/stream?t=' + Date.now();
             document.getElementById('btn-record').classList.remove('active-rec'); document.getElementById('btn-record').innerText='🔴 Kayıt';
             showToast('Kameraya bağlanılıyor…');
         }
@@ -952,7 +1104,7 @@ HTML_PAGE = """
             const res = await fetch('/api/snapshot', { method: 'POST' });
             const data = await res.json();
             if (data.file) showToast("Fotoğraf Kaydedildi: " + data.file);
-            else showToast("Fotoğraf alınamadı. Kamera bağlantısını kontrol edin.");
+            else showToast(data.message || "Fotoğraf alınamadı. Kamera bağlantısını kontrol edin.");
         }
 
         async function toggleRecord() {
@@ -1214,6 +1366,7 @@ HTML_PAGE = """
                 document.getElementById('stream-img').style.visibility = data.connected ? 'visible' : 'hidden';
                 
                 // Canlı algılanan yüzleri güncelle
+                document.getElementById('audio-state').textContent = 'Hoparlör · ' + data.audio_state;
                 if (data.detected_faces) {
                     renderDetectedFaces(data.detected_faces);
                 }
@@ -1221,7 +1374,8 @@ HTML_PAGE = """
                 if (data.greet_event && data.greet_event.time !== lastPlayedGreetTime) {
                     lastPlayedGreetTime = data.greet_event.time;
                     showToast("🎉 Karşılama: " + data.greet_event.greeting);
-                    playGreeting(data.greet_event.audio_url);
+                    if (data.browser_audio)
+                        playGreeting(data.greet_event.audio_url);
                     loadPeople();
                 }
 
@@ -1265,6 +1419,11 @@ def stream():
 @app.route('/api/status')
 def api_status():
     greet = cam_mgr.face_engine.latest_greet_event
+    if greet and not 0 <= time.time_ns() - greet["time"] < 5_000_000_000:
+        greet = None
+    # The local Windows player also handles requests via this PC's LAN address.
+    local_player = (request.remote_addr in ("127.0.0.1", "::1") or
+                    request.remote_addr == urlsplit(request.host_url).hostname)
     with cam_mgr.lock:
         faces_summary = []
         for idx, d in enumerate(cam_mgr.latest_detected_faces if cam_mgr.fresh_frame() is not None else []):
@@ -1284,6 +1443,8 @@ def api_status():
         "mode": cam_mgr.mode,
         "is_recording": cam_mgr.is_recording,
         "events": cam_mgr.events[:15],
+        "audio_state": getattr(cam_mgr.face_engine, "audio_state", "Hazır"),
+        "browser_audio": not local_player,
         "greet_event": greet,
         "detected_faces": faces_summary
     })
@@ -1387,6 +1548,8 @@ def api_set_mode():
 @app.route('/api/snapshot', methods=['POST'])
 def api_snapshot():
     fname = cam_mgr.capture_snapshot()
+    if not fname:
+        return jsonify(status="error", message="Güncel görüntü alınamadı veya fotoğraf yazılamadı."), 503
     return jsonify({"status": "ok", "file": fname})
 
 @app.route('/api/record', methods=['POST'])
@@ -1405,6 +1568,28 @@ def download_snapshot(filename):
 @app.route('/recordings/<path:filename>')
 def download_recording(filename):
     return send_from_directory(RECORDING_DIR, filename)
+
+@app.get('/api/devices')
+def devices():
+    try:
+        from cv2_enumerate_cameras import enumerate_cameras
+        return jsonify([dict(index=c.index, name=c.name) for c in enumerate_cameras(cv2.CAP_DSHOW)
+                        if 0 <= c.index <= 20])
+    except (ImportError, RuntimeError, OSError):
+        return jsonify([]), 503
+
+
+@app.get('/api/preview/<camera_id>')
+def secondary(camera_id):
+    with cam_mgr.lock:
+        camera = next((c for c in cam_mgr.store.data['cameras'] if c['id'] == camera_id), None)
+        if not camera:
+            return '', 404
+        if camera['source'] == (cam_mgr.store.selected() or {}).get('source'):
+            return '', 409
+        data, status = preview.read(camera)
+    return Response(data or b'', status=status, mimetype='image/jpeg', headers={'Cache-Control':'no-store'})
+
 
 @app.route('/api/cameras', methods=['GET', 'POST'])
 def cameras():
@@ -1431,6 +1616,8 @@ def select_camera():
         return jsonify(message=str(exc)), 400
 
 if __name__ == '__main__':
+    from bakim import exclusive
+    panel_lock = exclusive()
     cam_mgr = CameraManager()
     print("==================================================================")
     print("   1. Kamera Akıllı Yüz Tanıma & Sesli Selamlama Merkezi")
